@@ -3,9 +3,10 @@ import csv
 import io
 import json
 import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
 
 DIRECTORY = Path(os.environ.get("FACTORY_TEST_REPORT_DIR", "."))
 ENVIRONMENT = "test"
@@ -50,37 +51,46 @@ def valid_csv(report, export):
         parsed = list(csv.reader(io.StringIO(export, newline=""), strict=True))
     except csv.Error:
         return False
-    return parsed == expected and '"Grace, Jr.",17\r\n' in export
+    return parsed == expected
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, code, mime, body):
+    def send(self, code, mime, body, revision=None):
         self.send_response(code)
         self.send_header("Content-Type", mime)
+        if revision is not None:
+            self.send_header("X-Report-Revision", revision)
         self.end_headers()
         self.wfile.write(body.encode())
 
     def do_GET(self):
         request = urlsplit(self.path)
         sha, report = load_release()
-        export = download(report)
         if request.path == "/report":
             self.send(200, "application/json", json.dumps(report))
         elif request.path == "/report.csv":
-            self.send(200 if export else 404, "text/csv", export or "")
+            export = download(report)
+            self.send(200 if export else 404, "text/csv", export or "", sha)
         elif request.path == "/factory/smoke":
             query = parse_qs(request.query)
-            healthy = valid_csv(report, export)
             current = query.get("sha") == [sha] and query.get("environment") == [ENVIRONMENT]
+            healthy = False
+            if current:
+                try:
+                    with urlopen(f"http://127.0.0.1:{self.server.server_port}/report.csv", timeout=3) as response:
+                        healthy = (response.headers.get("X-Report-Revision") == sha
+                                   and valid_csv(report, response.read().decode()))
+                except (OSError, UnicodeError):
+                    pass
             self.send(200, "application/json", json.dumps({
                 "sha": sha, "environment": ENVIRONMENT,
                 "state": ("pass" if healthy else "fail") if current else "pending",
-                "evidence": "VPS report service rendered CSV with headers, intact rows and escaped comma"
-                    if healthy else "VPS export did not match the expected CSV",
+                "evidence": f"GET /report.csv returned all report rows with headers and CSV escaping for {sha} in {ENVIRONMENT}"
+                    if healthy else "CSV endpoint did not match the report at the requested revision",
             }))
         else:
             self.send(404, "text/plain", "")
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", int(os.environ.get("FACTORY_TEST_REPORT_PORT", "18761"))), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("FACTORY_TEST_REPORT_PORT", "18761"))), Handler).serve_forever()
