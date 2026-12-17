@@ -1,5 +1,17 @@
 {
-  "csvExport": false,
-  "columns": ["Customer", "Total"],
-  "rows": [["Ada", 42], ["Grace, Jr.", 17]]
+  "csvExport": true,
+  "columns": [
+    "Customer",
+    "Total"
+  ],
+  "rows": [
+    [
+      "Ada",
+      42
+    ],
+    [
+      "Grace, Jr.",
+      17
+    ]
+  ]
 }
