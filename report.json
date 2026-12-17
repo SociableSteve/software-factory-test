@@ -1,7 +1,7 @@
 {
   "csvExport": true,
   "columns": [
-    "Wrong header",
+    "Customer",
     "Total"
   ],
   "rows": [
