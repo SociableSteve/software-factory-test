@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 
 DIRECTORY = Path(os.environ.get("FACTORY_TEST_REPORT_DIR", "."))
 ENVIRONMENT = "test"
+COLUMNS = ["Customer", "Total"]
+SEED_ROWS = [["Ada", 42], ["Grace, Jr.", 17]]
 
 
 def load_release():
@@ -25,6 +27,30 @@ def download(report):
     writer.writerow(report["columns"])
     writer.writerows(report["rows"])
     return output.getvalue()
+
+
+def valid_report(report):
+    rows = report.get("rows")
+    return (
+        type(report.get("csvExport")) is bool
+        and report.get("columns") == COLUMNS
+        and isinstance(rows, list)
+        and rows[:len(SEED_ROWS)] == SEED_ROWS
+        and all(isinstance(row, list) and len(row) == 2
+                and isinstance(row[0], str) and bool(row[0].strip())
+                and type(row[1]) is int for row in rows)
+    )
+
+
+def valid_csv(report, export):
+    if not valid_report(report) or not export:
+        return False
+    expected = [COLUMNS] + [[name, str(total)] for name, total in report["rows"]]
+    try:
+        parsed = list(csv.reader(io.StringIO(export, newline=""), strict=True))
+    except csv.Error:
+        return False
+    return parsed == expected and '"Grace, Jr.",17\r\n' in export
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,13 +70,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200 if export else 404, "text/csv", export or "")
         elif request.path == "/factory/smoke":
             query = parse_qs(request.query)
-            expected = 'Customer,Total\r\nAda,42\r\n"Grace, Jr.",17\r\n'
+            healthy = valid_csv(report, export)
             current = query.get("sha") == [sha] and query.get("environment") == [ENVIRONMENT]
             self.send(200, "application/json", json.dumps({
                 "sha": sha, "environment": ENVIRONMENT,
-                "state": ("pass" if export == expected else "fail") if current else "pending",
+                "state": ("pass" if healthy else "fail") if current else "pending",
                 "evidence": "VPS report service rendered CSV with headers, intact rows and escaped comma"
-                    if export == expected else "VPS export did not match the expected CSV",
+                    if healthy else "VPS export did not match the expected CSV",
             }))
         else:
             self.send(404, "text/plain", "")
