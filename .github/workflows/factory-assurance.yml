@@ -1,0 +1,40 @@
+name: Publish factory assurance
+on:
+  workflow_dispatch:
+    inputs:
+      head: {required: true, type: string}
+      base: {required: true, type: string}
+      key: {required: true, type: string}
+      pull: {required: true, type: string}
+      summary: {required: true, type: string}
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+jobs:
+  assurance:
+    if: github.ref == 'refs/heads/main' && github.actor == 'SociableSteve'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish proof on the current PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          event = json.load(open(os.environ['GITHUB_EVENT_PATH']))['inputs']
+          repo = os.environ['GITHUB_REPOSITORY']
+          for name, pattern in {'head': '[0-9a-f]{40}', 'base': '[0-9a-f]{40}', 'key': '[0-9a-f]{64}', 'pull': '[0-9]+'}.items():
+              if not re.fullmatch(pattern, event[name]):
+                  raise SystemExit('Invalid ' + name)
+          pr = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/pulls/{event["pull"]}']))
+          if (pr['state'] != 'open' or pr['head']['sha'] != event['head'] or pr['base']['sha'] != event['base']
+              or pr['head']['repo']['full_name'] != repo or pr['base']['ref'] != 'main'
+              or not pr['head']['ref'].startswith('factory/')):
+              raise SystemExit('The evaluated PR revision is stale')
+          payload = {'name': 'factory/independent-assurance', 'head_sha': event['head'], 'external_id': event['key'],
+                     'status': 'completed', 'conclusion': 'success',
+                     'output': {'title': 'Independent QA and product acceptance', 'summary': event['summary']}}
+          subprocess.run(['gh', 'api', '--method', 'POST', f'repos/{repo}/check-runs', '--input', '-',
+                          '--jq', '.id'], input=json.dumps(payload), text=True, check=True)
+          PY
