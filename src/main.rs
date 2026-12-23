@@ -84,9 +84,6 @@ fn parse_csv_rows(input: &str) -> Option<Vec<Vec<String>>> {
                 b'\n' => {
                     row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row));
                 },
-                b'\n' => {
-                    row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row));
-                },
                 b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
                     row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row)); i += 2; continue;
                 }
@@ -146,7 +143,9 @@ fn handle(mut stream: TcpStream, port: u16) {
         "/report" => response(&mut stream, 200, "application/json", &report.to_string(), None),
         "/report.csv" => match download(&report) { Some(csv) => response(&mut stream, 200, "text/csv", &csv, Some(&sha)), None => response(&mut stream, 404, "text/csv", "", Some(&sha)) },
         "/factory/smoke" => {
-            let current = query_value(query, "sha").as_deref() == Some(&sha) && query_value(query, "environment").as_deref() == Some(ENVIRONMENT);
+            let revision_matches = query_value(query, "sha").as_deref() == Some(&sha);
+            let environment_matches = query_value(query, "environment").as_deref() == Some(ENVIRONMENT);
+            let current = revision_matches && environment_matches;
             let mut healthy = false;
             if current {
                 if let Ok(mut check) = TcpStream::connect(("127.0.0.1", port)) {
@@ -159,7 +158,7 @@ fn handle(mut stream: TcpStream, port: u16) {
                     }
                 }
             }
-            let state = if !current { "pending" } else if healthy { "pass" } else { "fail" };
+            let state = if healthy { "pass" } else if revision_matches { "fail" } else { "pending" };
             let evidence = if healthy { format!("GET /report.csv returned all report rows with headers and CSV escaping for {sha} in {ENVIRONMENT}") } else { "CSV endpoint did not match the report at the requested revision".to_owned() };
             let body = serde_json::json!({"sha":sha,"environment":ENVIRONMENT,"state":state,"evidence":evidence}).to_string();
             response(&mut stream, 200, "application/json", &body, None);
@@ -216,9 +215,11 @@ mod tests {
     }
     #[test] fn malformed_json_is_served_raw_and_rejected_by_validators() {
         let raw=r#"{"csvExport":"yes","columns":["Customer","Total"],"rows":[["Ada",42],["Grace, Jr.",17],["wrong"]]}"#;
-        let root=env::temp_dir().join(format!("report-raw-{}",std::process::id())); fs::create_dir_all(&root).unwrap(); fs::write(root.join("report.json"),raw).unwrap();
+        let sha="dddddddddddddddddddddddddddddddddddddddd";
+        let root=env::temp_dir().join(format!("report-raw-{}",std::process::id())); let release=root.join(sha); fs::create_dir_all(&release).unwrap(); fs::write(release.join("report.json"),raw).unwrap();
+        #[cfg(unix)] std::os::unix::fs::symlink(&release,root.join("current")).unwrap();
         with_directory(&root,||{let port=start();let(status,_,body)=request(port,"/report");assert_eq!(status,200);assert_eq!(serde_json::from_str::<Value>(&body).unwrap(),serde_json::from_str::<Value>(raw).unwrap());
-            let (_,_,body)=request(port,"/factory/smoke?sha=&environment=test");assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"],"pending");}); let _=fs::remove_dir_all(root);
+            let (_,_,body)=request(port,&format!("/factory/smoke?sha={sha}&environment=test"));assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"],"fail");}); let _=fs::remove_dir_all(root);
     }
     #[test] fn csv_format_and_escaping() {
         let r=sample();let out=download(&r).unwrap();assert!(out.starts_with("Customer,Total\r\nAda,42\r\n"));assert!(out.contains("\"Dorian, III\",25\r\n"));assert!(out.contains("\"Piper \"\"PJ\"\"\",13\r\n"));
