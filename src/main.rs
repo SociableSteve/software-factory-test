@@ -47,9 +47,65 @@ fn download(report: &Value) -> Option<String> {
     }
     Some(output)
 }
+fn parse_csv_rows(input: &str) -> Option<Vec<Vec<String>>> {
+    let bytes = input.as_bytes();
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut i = 0;
+    let mut quoted = false;
+    let mut after_quote = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quoted {
+            if b == b'"' {
+                if bytes.get(i + 1) == Some(&b'"') { field.push('"'); i += 2; continue; }
+                quoted = false;
+                after_quote = true;
+            } else {
+                let ch = input[i..].chars().next()?;
+                field.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+        } else if after_quote {
+            match b {
+                b',' => { row.push(std::mem::take(&mut field)); after_quote = false; },
+                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                    row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row)); after_quote = false; i += 2; continue;
+                }
+                _ => return None,
+            }
+        } else {
+            match b {
+                b'"' if field.is_empty() => quoted = true,
+                b'"' => return None,
+                b',' => row.push(std::mem::take(&mut field)),
+                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                    row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row)); i += 2; continue;
+                }
+                _ => {
+                    let ch = input[i..].chars().next()?;
+                    if ch == '\n' || ch == '\r' { return None; }
+                    field.push(ch);
+                    i += ch.len_utf8();
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    if quoted { return None; }
+    if after_quote || !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    Some(rows)
+}
 fn valid_csv(report: &Value, export: &str) -> bool {
     if !valid_report(report) || report.get("csvExport").and_then(Value::as_bool) != Some(true) { return false; }
-    download(report).as_deref() == Some(export)
+    let Some(expected) = download(report).and_then(|csv| parse_csv_rows(&csv)) else { return false; };
+    parse_csv_rows(export).as_ref() == Some(&expected)
 }
 fn response(stream: &mut TcpStream, status: u16, mime: &str, body: &str, revision: Option<&str>) {
     let reason = match status { 200 => "OK", 404 => "Not Found", _ => "Internal Server Error" };
@@ -149,7 +205,10 @@ mod tests {
     }
     #[test] fn csv_format_and_escaping() {
         let r=sample();let out=download(&r).unwrap();assert!(out.starts_with("Customer,Total\r\nAda,42\r\n"));assert!(out.contains("\"Dorian, III\",25\r\n"));assert!(out.contains("\"Piper \"\"PJ\"\"\",13\r\n"));
-        assert!(valid_csv(&r,&out));assert!(!valid_csv(&r,&out.replace("25","26")));assert!(!valid_csv(&r,&out.replace("\"Grace, Jr.\"","Grace, Jr.")));
+        assert!(valid_csv(&r,&out));
+        let equivalent = "Customer,Total\nAda,42\n\"Grace, Jr.\",17\n\"Dorian, III\",25\n\"Piper \"\"PJ\"\"\",13\n";
+        assert!(valid_csv(&r,equivalent));
+        assert!(!valid_csv(&r,&out.replace("25","26")));assert!(!valid_csv(&r,&out.replace("\"Grace, Jr.\"","Grace, Jr.")));
     }
     #[test] fn report_csv_and_smoke_endpoints() {
         let sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";let root=setup(&sample(),Some(sha));
