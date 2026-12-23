@@ -9,15 +9,15 @@ async function fixture(report=sample, revision='a'.repeat(40)) {
  return {dir,srv,port,done:async()=>{await new Promise(r=>srv.close(r));fs.rmSync(dir,{recursive:true,force:true});if(old===undefined)delete process.env.FACTORY_TEST_REPORT_DIR;else process.env.FACTORY_TEST_REPORT_DIR=old;}};
 }
 async function get(port,url){const r=await fetch(`http://127.0.0.1:${port}${url}`);return {status:r.status,headers:r.headers,body:await r.text()};}
-test('validation and CSV quoting/strict matching',()=>{
+test('validation and CSV quoting/first-two-field matching',()=>{
  assert.equal(validReport(sample),true);
  const extended={...sample,rows:sample.rows.map(row=>[...row,'ignored'])};
  assert.equal(validReport(extended),false);
  assert.equal(validReport({...sample,rows:[...sample.rows,[' ',1]]}),false);
  const csv=download(sample);assert.ok(csv.includes('"Grace, Jr.",17\r\n'));assert.ok(csv.includes('"Piper ""PJ""",13\r\n'));assert.equal(validCsv(sample,csv),true);assert.equal(validCsv(sample,csv.replace('25','26')),false);
- assert.equal(download(extended),null);
+ assert.equal(download(extended),download(sample));
  const extraColumn={...sample,columns:[...sample.columns,'Extra']};
- assert.equal(download(extraColumn),null);
+ assert.equal(download(extraColumn),download(sample));
 });
 test('report, CSV headers and smoke pass/pending',async t=>{const f=await fixture();t.after(f.done);
  assert.deepEqual(JSON.parse((await get(f.port,'/report')).body),sample);
@@ -29,11 +29,11 @@ test('disabled CSV and malformed report smoke fail',async t=>{const f=await fixt
  const c=await get(f.port,'/report.csv');assert.equal(c.status,404);assert.equal(c.body,'');assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));
  const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'fail');
 });
-test('rows with extra fields are rejected by validation but report endpoint serves loaded JSON',async t=>{
+test('CSV export ignores extra columns and row fields while report endpoint preserves JSON',async t=>{
  const extended={...sample,rows:sample.rows.map((row,i)=>[...row,`extra-${i}`])};
  const f=await fixture(extended);t.after(f.done);
  const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),extended);
- const csv=await get(f.port,'/report.csv');assert.equal(csv.status,404);assert.equal(csv.body,'');
+ const csv=await get(f.port,'/report.csv');assert.equal(csv.status,200);assert.equal(csv.body,download(sample));
 });
 test('invalid report JSON is served as-is, while CSV export follows Rust behavior',async t=>{
  const invalidReports=[
@@ -48,7 +48,7 @@ test('invalid report JSON is served as-is, while CSV export follows Rust behavio
   assert.equal(validReport(report),false);
   const f=await fixture(report);try {
    const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),report);
-   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,report.csvExport===true && Array.isArray(report.columns) && report.columns.length===2 && report.rows.every(row=>Array.isArray(row)&&row.length===2&&typeof row[0]==='string'&&Number.isSafeInteger(row[1])) ? 200 : 404);
+   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,report.csvExport===true && Array.isArray(report.columns) && report.columns.length>=2 && typeof report.columns[0]==='string' && typeof report.columns[1]==='string' && report.rows.every(row=>Array.isArray(row)&&row.length>=2&&typeof row[0]==='string'&&Number.isSafeInteger(row[1])) ? 200 : 404);
   } finally {await f.done();}
  }
 });

@@ -20,9 +20,9 @@ function validReport(report) {
 function quote(v) { return /[,"\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; }
 function download(r) {
   if (!r || r.csvExport !== true || !Array.isArray(r.columns) || !Array.isArray(r.rows)) return null;
-  if (r.columns.length !== 2 || typeof r.columns[0] !== 'string' || typeof r.columns[1] !== 'string') return null;
+  if (r.columns.length < 2 || typeof r.columns[0] !== 'string' || typeof r.columns[1] !== 'string') return null;
   let out = `${quote(r.columns[0])},${quote(r.columns[1])}\r\n`;
-  for (const row of r.rows) { if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1])) return null; out += `${quote(row[0])},${row[1]}\r\n`; }
+  for (const row of r.rows) { if (!Array.isArray(row) || row.length < 2 || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1])) return null; out += `${quote(row[0])},${row[1]}\r\n`; }
   return out;
 }
 function parseCsv(s) {
@@ -41,9 +41,9 @@ function parseCsv(s) {
   return rows;
 }
 function validCsv(r, csv) {
-  if(!r || r.csvExport!==true || !Array.isArray(r.columns)||r.columns.length!==2||!Array.isArray(r.rows)||r.rows.some(x=>!Array.isArray(x)||x.length!==2)) return false;
+  if(!r || r.csvExport!==true || !Array.isArray(r.columns)||r.columns.length<2||!Array.isArray(r.rows)||r.rows.some(x=>!Array.isArray(x)||x.length<2)) return false;
   const parsed=parseCsv(csv); if(!parsed)return false;
-  const expected=[r.columns.map(String),...r.rows.map(x=>[x[0],String(x[1])])];
+  const expected=[[String(r.columns[0]),String(r.columns[1])],...r.rows.map(x=>[x[0],String(x[1])])];
   return JSON.stringify(parsed)===JSON.stringify(expected);
 }
 function send(res,status,type,body,revision) {
