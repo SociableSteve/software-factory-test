@@ -98,8 +98,99 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn sample() -> Report { Report { csv_export: true, columns: COLUMNS.map(str::to_owned).to_vec(), rows: vec![("Ada".into(),42),("Grace, Jr.".into(),17),("Dorian, III".into(),25),("Piper \"PJ\"".into(),13)] } }
-    #[test] fn validation_preserves_seed_and_types() { let mut r=sample(); assert!(valid_report(&r)); r.rows[0].1=43; assert!(!valid_report(&r)); }
-    #[test] fn csv_format_escaping_and_validation() { let r=sample(); let out=download(&r).unwrap(); assert!(out.contains("\"Dorian, III\",25\r\n")); assert!(out.contains("\"Piper \"\"PJ\"\"\",13\r\n")); assert!(valid_csv(&r,&out)); assert!(!valid_csv(&r,&out.replace("25","26"))); }
-    #[test] fn export_disabled() { let mut r=sample(); r.csv_export=false; assert!(download(&r).is_none()); assert!(!valid_csv(&r,"")); }
+    use std::{net::TcpListener, sync::{Mutex, OnceLock}};
+
+    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    fn sample() -> Report {
+        Report { csv_export: true, columns: COLUMNS.map(str::to_owned).to_vec(), rows: vec![
+            ("Ada".into(),42), ("Grace, Jr.".into(),17),
+            ("Dorian, III".into(),25), ("Piper \"PJ\"".into(),13),
+        ] }
+    }
+    fn start(_directory: &Path) -> (u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                thread::spawn(move || handle(stream, port));
+            }
+        });
+        (port, server)
+    }
+    fn request(port: u16, target: &str) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(stream, "GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut data=String::new(); stream.read_to_string(&mut data).unwrap();
+        let (headers, body)=data.split_once("\r\n\r\n").unwrap();
+        let status=headers.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, headers.to_owned(), body.to_owned())
+    }
+    fn setup(report: &Report, release_name: Option<&str>) -> (PathBuf, PathBuf) {
+        let root=env::temp_dir().join(format!("report-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        let release=if let Some(name)=release_name { let p=root.join(name); fs::create_dir_all(&p).unwrap(); p } else { root.clone() };
+        fs::write(release.join("report.json"), serde_json::to_vec(report).unwrap()).unwrap();
+        if release_name.is_some() { #[cfg(unix)] std::os::unix::fs::symlink(&release, root.join("current")).unwrap(); }
+        (root, release)
+    }
+    fn with_directory<T>(directory: &Path, action: impl FnOnce() -> T) -> T {
+        let _lock = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+        let old = env::var_os("FACTORY_TEST_REPORT_DIR");
+        env::set_var("FACTORY_TEST_REPORT_DIR", directory);
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                if let Some(value) = self.0.take() {
+                    env::set_var("FACTORY_TEST_REPORT_DIR", value);
+                } else {
+                    env::remove_var("FACTORY_TEST_REPORT_DIR");
+                }
+            }
+        }
+        let _restore = Restore(old);
+        action()
+    }
+    #[test] fn validation_preserves_seed_and_types() {
+        let mut r=sample(); assert!(valid_report(&r)); r.rows[0].1=43; assert!(!valid_report(&r));
+        let mut malformed=sample(); malformed.rows[2].1=1; assert!(valid_report(&malformed));
+    }
+    #[test] fn csv_format_escaping_and_validation() {
+        let r=sample(); let out=download(&r).unwrap();
+        assert!(out.starts_with("Customer,Total\r\nAda,42\r\n"));
+        assert!(out.contains("\"Dorian, III\",25\r\n"));
+        assert!(out.contains("\"Piper \"\"PJ\"\"\",13\r\n"));
+        assert!(valid_csv(&r,&out)); assert!(!valid_csv(&r,&out.replace("25","26")));
+        assert!(!valid_csv(&r,&out.replace("\"Grace, Jr.\"", "Grace, Jr.")));
+    }
+    #[test] fn report_endpoint_returns_report_json() {
+        let report=sample(); let (dir,_)=setup(&report,None);
+        with_directory(&dir, || { let (port,_server)=start(&dir); let (status,_,body)=request(port,"/report");
+            assert_eq!(status,200); let got:Report=serde_json::from_str(&body).unwrap(); assert_eq!(got.columns,report.columns); assert_eq!(got.rows,report.rows); assert!(got.csv_export); });
+        let _=fs::remove_dir_all(dir);
+    }
+    #[test] fn smoke_checks_matching_and_nonmatching_revision_and_release_symlink() {
+        let report=sample(); let sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; let (dir,release)=setup(&report,Some(sha));
+        with_directory(&dir, || { let (port,_server)=start(&dir);
+            let (status,_,body)=request(port,&format!("/factory/smoke?sha={sha}&environment=test"));
+            assert_eq!(status,200); let ok:serde_json::Value=serde_json::from_str(&body).unwrap(); assert_eq!(ok["sha"],sha); assert_eq!(ok["state"],"pass");
+            let (_,_,body)=request(port,&format!("/factory/smoke?sha={}&environment=test", "b".repeat(40)));
+            let stale:serde_json::Value=serde_json::from_str(&body).unwrap(); assert_eq!(stale["state"],"pending"); assert_eq!(stale["sha"],sha);
+            let (_,_,body)=request(port,&format!("/factory/smoke?sha={sha}&environment=production"));
+            let wrong_environment:serde_json::Value=serde_json::from_str(&body).unwrap(); assert_eq!(wrong_environment["state"],"pending");
+            let (status,headers,csv)=request(port,"/report.csv"); assert_eq!(status,200); assert!(headers.contains(&format!("X-Report-Revision: {sha}"))); assert_eq!(csv,download(&report).unwrap());
+        }); let _=fs::remove_dir_all(dir); let _=release;
+    }
+    #[test] fn disabled_export_returns_not_found_over_http() {
+        let mut report=sample(); report.csv_export=false; let (dir,_)=setup(&report,None);
+        with_directory(&dir, || { let (port,_server)=start(&dir);
+            let (status,headers,body)=request(port,"/report.csv");
+            assert_eq!(status,404); assert!(headers.contains("Content-Type: text/csv")); assert!(body.is_empty());
+            let revision=load_release().unwrap().0;
+            let (status,_,body)=request(port,&format!("/factory/smoke?sha={revision}&environment=test"));
+            assert_eq!(status,200); let smoke:serde_json::Value=serde_json::from_str(&body).unwrap(); assert_eq!(smoke["state"],"fail");
+        });
+        let _=fs::remove_dir_all(dir);
+    }
 }
