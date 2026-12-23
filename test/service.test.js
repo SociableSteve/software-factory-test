@@ -15,9 +15,9 @@ test('validation and CSV quoting/strict matching',()=>{
  assert.equal(validReport(extended),false);
  assert.equal(validReport({...sample,rows:[...sample.rows,[' ',1]]}),false);
  const csv=download(sample);assert.ok(csv.includes('"Grace, Jr.",17\r\n'));assert.ok(csv.includes('"Piper ""PJ""",13\r\n'));assert.equal(validCsv(sample,csv),true);assert.equal(validCsv(sample,csv.replace('25','26')),false);
- const extendedCsv=download(extended);
- assert.equal(extendedCsv,download(sample));
- assert.equal(validCsv(sample,extendedCsv),true);
+ assert.equal(download(extended),null);
+ const extraColumn={...sample,columns:[...sample.columns,'Extra']};
+ assert.equal(download(extraColumn),null);
 });
 test('report, CSV headers and smoke pass/pending',async t=>{const f=await fixture();t.after(f.done);
  assert.deepEqual(JSON.parse((await get(f.port,'/report')).body),sample);
@@ -33,7 +33,7 @@ test('rows with extra fields are rejected by validation but report endpoint serv
  const extended={...sample,rows:sample.rows.map((row,i)=>[...row,`extra-${i}`])};
  const f=await fixture(extended);t.after(f.done);
  const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),extended);
- const csv=await get(f.port,'/report.csv');assert.equal(csv.status,200);assert.equal(csv.body,download(extended));
+ const csv=await get(f.port,'/report.csv');assert.equal(csv.status,404);assert.equal(csv.body,'');
 });
 test('invalid report JSON is served as-is, while CSV export follows Rust behavior',async t=>{
  const invalidReports=[
@@ -48,7 +48,7 @@ test('invalid report JSON is served as-is, while CSV export follows Rust behavio
   assert.equal(validReport(report),false);
   const f=await fixture(report);try {
    const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),report);
-   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,report.csvExport===true && report.columns.length>=2 && report.rows.every(row=>Array.isArray(row)&&typeof row[0]==='string'&&Number.isSafeInteger(row[1])) ? 200 : 404);
+   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,report.csvExport===true && Array.isArray(report.columns) && report.columns.length===2 && report.rows.every(row=>Array.isArray(row)&&row.length===2&&typeof row[0]==='string'&&Number.isSafeInteger(row[1])) ? 200 : 404);
   } finally {await f.done();}
  }
 });

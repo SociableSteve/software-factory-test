@@ -20,9 +20,9 @@ function validReport(report) {
 function quote(v) { return /[,"\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; }
 function download(r) {
   if (!r || r.csvExport !== true || !Array.isArray(r.columns) || !Array.isArray(r.rows)) return null;
-  if (r.columns.length < 2 || typeof r.columns[0] !== 'string' || typeof r.columns[1] !== 'string') return null;
+  if (r.columns.length !== 2 || typeof r.columns[0] !== 'string' || typeof r.columns[1] !== 'string') return null;
   let out = `${quote(r.columns[0])},${quote(r.columns[1])}\r\n`;
-  for (const row of r.rows) { if (!Array.isArray(row) || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1])) return null; out += `${quote(row[0])},${row[1]}\r\n`; }
+  for (const row of r.rows) { if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1])) return null; out += `${quote(row[0])},${row[1]}\r\n`; }
   return out;
 }
 function parseCsv(s) {
