@@ -23,4 +23,21 @@ test('disabled CSV and malformed report smoke fail',async t=>{const f=await fixt
  const c=await get(f.port,'/report.csv');assert.equal(c.status,404);assert.equal(c.body,'');assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));
  const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'fail');
 });
-test('unknown route and invalid report JSON behavior',async t=>{const f=await fixture();t.after(f.done);assert.equal((await get(f.port,'/nope')).status,404);});
+test('invalid report schemas return internal errors and are not exported',async t=>{
+ const invalidReports=[
+  {...sample,columns:['Customer']},
+  {...sample,rows:[['Ada',42]]},
+  {...sample,rows:[['Ada',42],['Grace, Jr.',17],[' ',1]]},
+  {...sample,rows:[['Ada',42],['Wrong seed',17]]},
+  {...sample,rows:[['Ada',42],['Grace, Jr.',Number.MAX_SAFE_INTEGER+1]]},
+  {...sample,csvExport:'true'},
+ ];
+ for(const report of invalidReports){
+  assert.equal(validReport(report),false);
+  const f=await fixture(report);try {
+   const json=await get(f.port,'/report');assert.equal(json.status,500);assert.equal(json.body,'');
+   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,500);assert.equal(csv.body,'');
+  } finally {await f.done();}
+ }
+});
+test('unknown route',async t=>{const f=await fixture();t.after(f.done);assert.equal((await get(f.port,'/nope')).status,404);});

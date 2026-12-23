@@ -66,8 +66,11 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
   const u=new URL(req.url,'http://127.0.0.1'); let loaded;
   try { loaded=loadRelease(); } catch (_) { send(res,500,'text/plain',''); return; }
   const {revision,report}=loaded;
-  if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
-  if(u.pathname==='/report.csv') { const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return; }
+  if(u.pathname==='/report' || u.pathname==='/report.csv') {
+   if (!validReport(report)) { send(res,500,'text/plain',''); return; }
+   if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
+   const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return;
+  }
   if(u.pathname==='/factory/smoke') {
    const matches=queryValue(u,'sha')===revision, envMatches=queryValue(u,'environment')===ENVIRONMENT;
    const healthy=matches&&envMatches&&await smokeCheck(Number(server.address()?.port||port),revision,report);
