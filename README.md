@@ -1,10 +1,7 @@
 # Factory integration test report
 
-`report.json` provides test-only reporting data. The Rust read-only service
-exposes the active report at `/report`, serves `/report.csv` when `csvExport`
-is true, and provides the revision smoke check at `/factory/smoke`.
-The service honors `FACTORY_TEST_REPORT_DIR` (including its optional `current`
-release symlink) and `FACTORY_TEST_REPORT_PORT` (default `18761`).
+`report.json` provides test-only reporting data. The read-only Node.js service exposes the active report at `/report`, serves `/report.csv` when `csvExport` is true, and provides the revision smoke check at `/factory/smoke`.
 
-Build with `cargo build --release`, run with `cargo run --release`, and test
-with `cargo test`. The listener binds to `127.0.0.1`.
+The service binds to `127.0.0.1`. `FACTORY_TEST_REPORT_DIR` selects the report directory (default `.`); when it contains a `current` symlink, that release's `report.json` is used and its directory name is the revision. `FACTORY_TEST_REPORT_PORT` selects the listening port (default `18761`).
+
+Run with `npm start` and run automated tests with `npm test` (Node.js 18 or newer; no dependencies required).

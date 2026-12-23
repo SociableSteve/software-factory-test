@@ -1,0 +1,65 @@
+'use strict';
+const test=require('node:test'); const assert=require('node:assert/strict'); const fs=require('node:fs'); const os=require('node:os'); const path=require('node:path');
+const {createServer,validReport,download,validCsv}=require('../server');
+const sample={csvExport:true,columns:['Customer','Total'],rows:[['Ada',42],['Grace, Jr.',17],['Dorian, III',25],['Piper "PJ"',13]]};
+async function fixture(report=sample, revision='a'.repeat(40)) {
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'report-')); const rel=path.join(dir,revision);fs.mkdirSync(rel);fs.writeFileSync(path.join(rel,'report.json'),JSON.stringify(report));fs.symlinkSync(rel,path.join(dir,'current'));
+ const old=process.env.FACTORY_TEST_REPORT_DIR;process.env.FACTORY_TEST_REPORT_DIR=dir;
+ const srv=createServer(0); await new Promise(r=>srv.listen(0,'127.0.0.1',r)); const port=srv.address().port;
+ return {dir,srv,port,done:async()=>{await new Promise(r=>srv.close(r));fs.rmSync(dir,{recursive:true,force:true});if(old===undefined)delete process.env.FACTORY_TEST_REPORT_DIR;else process.env.FACTORY_TEST_REPORT_DIR=old;}};
+}
+async function get(port,url){const r=await fetch(`http://127.0.0.1:${port}${url}`);return {status:r.status,headers:r.headers,body:await r.text()};}
+test('validation and CSV quoting/first-two-field matching',()=>{
+ assert.equal(validReport(sample),true);
+ const extended={...sample,rows:sample.rows.map(row=>[...row,'ignored'])};
+ assert.equal(validReport(extended),false);
+ assert.equal(validReport({...sample,rows:[...sample.rows,[' ',1]]}),false);
+ const csv=download(sample);assert.ok(csv.includes('"Grace, Jr.",17\r\n'));assert.ok(csv.includes('"Piper ""PJ""",13\r\n'));assert.equal(validCsv(sample,csv),true);assert.equal(validCsv(sample,csv.replace('25','26')),false);
+ assert.equal(download(extended),download(sample));
+ const extraColumn={...sample,columns:[...sample.columns,'Extra']};
+ assert.equal(download(extraColumn),download(sample));
+});
+test('report, CSV headers and smoke pass/pending',async t=>{const f=await fixture();t.after(f.done);
+ assert.deepEqual(JSON.parse((await get(f.port,'/report')).body),sample);
+ const c=await get(f.port,'/report.csv');assert.equal(c.status,200);assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));assert.equal(c.body,download(sample));
+ const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'pass');assert.match(s.evidence,/all report rows/);
+ const p=JSON.parse((await get(f.port,`/factory/smoke?sha=${'b'.repeat(40)}&environment=test`)).body);assert.equal(p.state,'pending');
+});
+test('disabled CSV and malformed report smoke fail',async t=>{const f=await fixture({...sample,csvExport:false});t.after(f.done);
+ const c=await get(f.port,'/report.csv');assert.equal(c.status,404);assert.equal(c.body,'');assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));
+ const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'fail');
+});
+test('CSV export ignores extra columns and row fields while report endpoint preserves JSON',async t=>{
+ const extended={...sample,rows:sample.rows.map((row,i)=>[...row,`extra-${i}`])};
+ const f=await fixture(extended);t.after(f.done);
+ const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),extended);
+ const csv=await get(f.port,'/report.csv');assert.equal(csv.status,200);assert.equal(csv.body,download(sample));
+});
+test('invalid report JSON is served as-is, while CSV export follows Rust behavior',async t=>{
+ const invalidReports=[
+  {...sample,columns:['Customer']},
+  {...sample,rows:[['Ada',42]]},
+  {...sample,rows:[['Ada',42],['Grace, Jr.',17],[' ',1]]},
+  {...sample,rows:[['Ada',42],['Wrong seed',17]]},
+  {...sample,rows:[['Ada',42],['Grace, Jr.',Number.MAX_SAFE_INTEGER+1]]},
+  {...sample,csvExport:'true'},
+ ];
+ for(const report of invalidReports){
+  assert.equal(validReport(report),false);
+  const f=await fixture(report);try {
+   const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),report);
+   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,report.csvExport===true && Array.isArray(report.columns) && report.columns.length>=2 && typeof report.columns[0]==='string' && typeof report.columns[1]==='string' && report.rows.every(row=>Array.isArray(row)&&row.length>=2&&typeof row[0]==='string'&&Number.isSafeInteger(row[1])) ? 200 : 404);
+  } finally {await f.done();}
+ }
+});
+test('unknown route',async t=>{const f=await fixture();t.after(f.done);assert.equal((await get(f.port,'/nope')).status,404);});
+
+test('smoke check is pending unless both revision and environment match',async t=>{
+ const f=await fixture();t.after(f.done);
+ for(const query of [`sha=${'a'.repeat(40)}`,`sha=${'a'.repeat(40)}&environment=production`,`sha=${'b'.repeat(40)}&environment=test`]){
+  const response=JSON.parse((await get(f.port,`/factory/smoke?${query}`)).body);
+  assert.equal(response.state,'pending');
+  assert.equal(response.sha,'a'.repeat(40));
+  assert.equal(response.environment,'test');
+ }
+});
