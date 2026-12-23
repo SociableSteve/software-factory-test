@@ -93,3 +93,17 @@ test('dashboard shows accessible no-rows status immediately for a report with co
  assert.match(page.body,/<p id="empty-state" role="status">No matching rows\.<\/p>/);
  assert.match(page.body,/<thead><tr><th scope="col">Customer<\/th><th scope="col">Total<\/th><\/tr><\/thead><tbody><\/tbody>/);
 });
+
+test('dashboard provides accessible Compact and Spacious density options with Spacious selected',async t=>{
+ const f=await fixture();t.after(f.done);
+ const page=await get(f.port,'/dashboard');
+ assert.match(page.body,/<fieldset[^>]*>\s*<legend>Row density<\/legend>/);
+ assert.match(page.body,/<input[^>]*type="radio"[^>]*name="density"[^>]*value="compact"[^>]*>/);
+ assert.match(page.body,/<input[^>]*type="radio"[^>]*name="density"[^>]*value="spacious"[^>]*checked/);
+ assert.equal((page.body.match(/type="radio"/g)||[]).length,2);
+ assert.match(page.body,/data-density/);
+ assert.match(page.body,/search\.addEventListener\('input'/);
+ const script=page.body.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+ assert.ok(script,'dashboard script should be present');
+ assert.doesNotThrow(()=>new Function(script),'dashboard script should parse and run');
+});
