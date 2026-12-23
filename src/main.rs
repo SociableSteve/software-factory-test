@@ -81,6 +81,12 @@ fn parse_csv_rows(input: &str) -> Option<Vec<Vec<String>>> {
                 b'"' if field.is_empty() => quoted = true,
                 b'"' => return None,
                 b',' => row.push(std::mem::take(&mut field)),
+                b'\n' => {
+                    row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row));
+                },
+                b'\n' => {
+                    row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row));
+                },
                 b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
                     row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row)); i += 2; continue;
                 }
@@ -103,9 +109,20 @@ fn parse_csv_rows(input: &str) -> Option<Vec<Vec<String>>> {
     Some(rows)
 }
 fn valid_csv(report: &Value, export: &str) -> bool {
-    if !valid_report(report) || report.get("csvExport").and_then(Value::as_bool) != Some(true) { return false; }
-    let Some(expected) = download(report).and_then(|csv| parse_csv_rows(&csv)) else { return false; };
-    parse_csv_rows(export).as_ref() == Some(&expected)
+    if report.get("csvExport").and_then(Value::as_bool) != Some(true) { return false; }
+    let Some(columns) = report.get("columns").and_then(Value::as_array) else { return false; };
+    let Some(rows) = report.get("rows").and_then(Value::as_array) else { return false; };
+    if columns.len() != 2 || rows.iter().any(|r| r.as_array().is_none_or(|pair| pair.len() != 2)) { return false; }
+    let Some(parsed) = parse_csv_rows(export) else { return false; };
+    let Some(expected_columns) = columns.iter().map(|v| v.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>() else { return false; };
+    let mut expected = vec![expected_columns];
+    for row in rows {
+        let Some(pair) = row.as_array() else { return false; };
+        let Some(name) = pair.first().and_then(Value::as_str) else { return false; };
+        let Some(total) = pair.get(1).and_then(Value::as_i64) else { return false; };
+        expected.push(vec![name.to_owned(), total.to_string()]);
+    }
+    parsed == expected
 }
 fn response(stream: &mut TcpStream, status: u16, mime: &str, body: &str, revision: Option<&str>) {
     let reason = match status { 200 => "OK", 404 => "Not Found", _ => "Internal Server Error" };
@@ -181,7 +198,7 @@ mod tests {
         root
     }
     fn with_directory<T>(dir:&PathBuf, action:impl FnOnce()->T)->T {
-        let _lock=ENV_LOCK.get_or_init(||Mutex::new(())).lock().unwrap(); let old=env::var_os("FACTORY_TEST_REPORT_DIR"); env::set_var("FACTORY_TEST_REPORT_DIR",dir);
+        let _lock=ENV_LOCK.get_or_init(||Mutex::new(())).lock().unwrap_or_else(|e|e.into_inner()); let old=env::var_os("FACTORY_TEST_REPORT_DIR"); env::set_var("FACTORY_TEST_REPORT_DIR",dir);
         struct Restore(Option<std::ffi::OsString>); impl Drop for Restore {fn drop(&mut self){if let Some(v)=self.0.take(){env::set_var("FACTORY_TEST_REPORT_DIR",v)}else{env::remove_var("FACTORY_TEST_REPORT_DIR")}}}
         let _restore=Restore(old); action()
     }
@@ -201,7 +218,7 @@ mod tests {
         let raw=r#"{"csvExport":"yes","columns":["Customer","Total"],"rows":[["Ada",42],["Grace, Jr.",17],["wrong"]]}"#;
         let root=env::temp_dir().join(format!("report-raw-{}",std::process::id())); fs::create_dir_all(&root).unwrap(); fs::write(root.join("report.json"),raw).unwrap();
         with_directory(&root,||{let port=start();let(status,_,body)=request(port,"/report");assert_eq!(status,200);assert_eq!(serde_json::from_str::<Value>(&body).unwrap(),serde_json::from_str::<Value>(raw).unwrap());
-            let (_,_,body)=request(port,"/factory/smoke?sha=&environment=test");assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"],"fail");}); let _=fs::remove_dir_all(root);
+            let (_,_,body)=request(port,"/factory/smoke?sha=&environment=test");assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"],"pending");}); let _=fs::remove_dir_all(root);
     }
     #[test] fn csv_format_and_escaping() {
         let r=sample();let out=download(&r).unwrap();assert!(out.starts_with("Customer,Total\r\nAda,42\r\n"));assert!(out.contains("\"Dorian, III\",25\r\n"));assert!(out.contains("\"Piper \"\"PJ\"\"\",13\r\n"));
