@@ -10,8 +10,14 @@ async function fixture(report=sample, revision='a'.repeat(40)) {
 }
 async function get(port,url){const r=await fetch(`http://127.0.0.1:${port}${url}`);return {status:r.status,headers:r.headers,body:await r.text()};}
 test('validation and CSV quoting/strict matching',()=>{
- assert.equal(validReport(sample),true);assert.equal(validReport({...sample,rows:[...sample.rows,[' ',1]]}),false);
+ assert.equal(validReport(sample),true);
+ const extended={...sample,rows:sample.rows.map(row=>[...row,'ignored'])};
+ assert.equal(validReport(extended),true);
+ assert.equal(validReport({...sample,rows:[...sample.rows,[' ',1]]}),false);
  const csv=download(sample);assert.ok(csv.includes('"Grace, Jr.",17\r\n'));assert.ok(csv.includes('"Piper ""PJ""",13\r\n'));assert.equal(validCsv(sample,csv),true);assert.equal(validCsv(sample,csv.replace('25','26')),false);
+ const extendedCsv=download(extended);
+ assert.equal(extendedCsv,download(sample));
+ assert.equal(validCsv(sample,extendedCsv),true);
 });
 test('report, CSV headers and smoke pass/pending',async t=>{const f=await fixture();t.after(f.done);
  assert.deepEqual(JSON.parse((await get(f.port,'/report')).body),sample);
@@ -22,6 +28,12 @@ test('report, CSV headers and smoke pass/pending',async t=>{const f=await fixtur
 test('disabled CSV and malformed report smoke fail',async t=>{const f=await fixture({...sample,csvExport:false});t.after(f.done);
  const c=await get(f.port,'/report.csv');assert.equal(c.status,404);assert.equal(c.body,'');assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));
  const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'fail');
+});
+test('rows with extra fields remain accepted by report and CSV endpoints',async t=>{
+ const extended={...sample,rows:sample.rows.map((row,i)=>[...row,`extra-${i}`])};
+ const f=await fixture(extended);t.after(f.done);
+ const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),extended);
+ const csv=await get(f.port,'/report.csv');assert.equal(csv.status,200);assert.equal(csv.body,download(extended));
 });
 test('invalid report schemas return internal errors and are not exported',async t=>{
  const invalidReports=[
