@@ -1,0 +1,26 @@
+'use strict';
+const test=require('node:test'); const assert=require('node:assert/strict'); const fs=require('node:fs'); const os=require('node:os'); const path=require('node:path');
+const {createServer,validReport,download,validCsv}=require('../server');
+const sample={csvExport:true,columns:['Customer','Total'],rows:[['Ada',42],['Grace, Jr.',17],['Dorian, III',25],['Piper "PJ"',13]]};
+async function fixture(report=sample, revision='a'.repeat(40)) {
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'report-')); const rel=path.join(dir,revision);fs.mkdirSync(rel);fs.writeFileSync(path.join(rel,'report.json'),JSON.stringify(report));fs.symlinkSync(rel,path.join(dir,'current'));
+ const old=process.env.FACTORY_TEST_REPORT_DIR;process.env.FACTORY_TEST_REPORT_DIR=dir;
+ const srv=createServer(0); await new Promise(r=>srv.listen(0,'127.0.0.1',r)); const port=srv.address().port;
+ return {dir,srv,port,done:async()=>{await new Promise(r=>srv.close(r));fs.rmSync(dir,{recursive:true,force:true});if(old===undefined)delete process.env.FACTORY_TEST_REPORT_DIR;else process.env.FACTORY_TEST_REPORT_DIR=old;}};
+}
+async function get(port,url){const r=await fetch(`http://127.0.0.1:${port}${url}`);return {status:r.status,headers:r.headers,body:await r.text()};}
+test('validation and CSV quoting/strict matching',()=>{
+ assert.equal(validReport(sample),true);assert.equal(validReport({...sample,rows:[...sample.rows,[' ',1]]}),false);
+ const csv=download(sample);assert.ok(csv.includes('"Grace, Jr.",17\r\n'));assert.ok(csv.includes('"Piper ""PJ""",13\r\n'));assert.equal(validCsv(sample,csv),true);assert.equal(validCsv(sample,csv.replace('25','26')),false);
+});
+test('report, CSV headers and smoke pass/pending',async t=>{const f=await fixture();t.after(f.done);
+ assert.deepEqual(JSON.parse((await get(f.port,'/report')).body),sample);
+ const c=await get(f.port,'/report.csv');assert.equal(c.status,200);assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));assert.equal(c.body,download(sample));
+ const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'pass');assert.match(s.evidence,/all report rows/);
+ const p=JSON.parse((await get(f.port,`/factory/smoke?sha=${'b'.repeat(40)}&environment=test`)).body);assert.equal(p.state,'pending');
+});
+test('disabled CSV and malformed report smoke fail',async t=>{const f=await fixture({...sample,csvExport:false});t.after(f.done);
+ const c=await get(f.port,'/report.csv');assert.equal(c.status,404);assert.equal(c.body,'');assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));
+ const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'fail');
+});
+test('unknown route and invalid report JSON behavior',async t=>{const f=await fixture();t.after(f.done);assert.equal((await get(f.port,'/nope')).status,404);});

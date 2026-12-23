@@ -1,0 +1,83 @@
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+const COLUMNS = ['Customer', 'Total'];
+const SEED_ROWS = [['Ada', 42], ['Grace, Jr.', 17]];
+const ENVIRONMENT = 'test';
+function directory() { return process.env.FACTORY_TEST_REPORT_DIR || '.'; }
+function loadRelease() {
+  const dir = directory(), pointer = path.join(dir, 'current');
+  const release = fs.existsSync(pointer) ? fs.realpathSync(pointer) : dir;
+  const revision = path.basename(release);
+  return { revision, report: JSON.parse(fs.readFileSync(path.join(release, 'report.json'), 'utf8')) };
+}
+function validReport(report) {
+  if (!report || typeof report !== 'object' || Array.isArray(report) || typeof report.csvExport !== 'boolean' || JSON.stringify(report.columns) !== JSON.stringify(COLUMNS) || !Array.isArray(report.rows) || report.rows.length < 2) return false;
+  return report.rows.every((r, i) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'string' && r[0].trim() !== '' && Number.isSafeInteger(r[1]) && (!i || i >= 2 || (r[0] === SEED_ROWS[i][0] && r[1] === SEED_ROWS[i][1])));
+}
+function quote(v) { return /[,"\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; }
+function download(r) {
+  if (!r || r.csvExport !== true || !Array.isArray(r.columns) || !Array.isArray(r.rows)) return null;
+  if (r.columns.length < 2 || typeof r.columns[0] !== 'string' || typeof r.columns[1] !== 'string') return null;
+  let out = `${quote(r.columns[0])},${quote(r.columns[1])}\r\n`;
+  for (const row of r.rows) { if (!Array.isArray(row) || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1])) return null; out += `${quote(row[0])},${row[1]}\r\n`; }
+  return out;
+}
+function parseCsv(s) {
+  const rows=[]; let row=[], field='', quoted=false, after=false;
+  for(let i=0;i<s.length;i++) { const c=s[i];
+    if(quoted) { if(c==='"') { if(s[i+1]==='"'){field+='"';i++;} else {quoted=false;after=true;} } else field+=c; continue; }
+    if(after) { if(c===','){row.push(field);field='';after=false;} else if(c==='\r'&&s[i+1]==='\n'){row.push(field);rows.push(row);row=[];field='';after=false;i++;} else return null; continue; }
+    if(c==='"'&&field==='') quoted=true;
+    else if(c==='"') return null;
+    else if(c===','){row.push(field);field='';}
+    else if(c==='\n'||(c==='\r'&&s[i+1]==='\n')){row.push(field);rows.push(row);row=[];field='';if(c==='\r')i++;}
+    else if(c==='\r') return null; else field+=c;
+  }
+  if(quoted)return null;
+  if(after||field!==''||row.length){row.push(field);rows.push(row);}
+  return rows;
+}
+function validCsv(r, csv) {
+  if(!r || r.csvExport!==true || !Array.isArray(r.columns)||r.columns.length!==2||!Array.isArray(r.rows)||r.rows.some(x=>!Array.isArray(x)||x.length!==2)) return false;
+  const parsed=parseCsv(csv); if(!parsed)return false;
+  const expected=[r.columns.map(String),...r.rows.map(x=>[x[0],String(x[1])])];
+  return JSON.stringify(parsed)===JSON.stringify(expected);
+}
+function send(res,status,type,body,revision) {
+  const headers={'Content-Type':type,'Content-Length':Buffer.byteLength(body),'Connection':'close'};
+  if(revision!==undefined)headers['X-Report-Revision']=revision;
+  res.writeHead(status,headers);res.end(body);
+}
+function queryValue(url,key) { return url.search.slice(1).split('&').map(p=>p.split('=')).find(p=>p[0]===key)?.[1]?.replaceAll('+',' '); }
+function smokeCheck(port, revision, report) {
+ return new Promise(resolve=>{
+  const sock=net.createConnection({host:'127.0.0.1',port}); let data='';
+  const timer=setTimeout(()=>{sock.destroy();resolve(false);},3000);
+  sock.on('connect',()=>sock.write('GET /report.csv HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
+  sock.on('data',d=>data+=d.toString()); sock.on('error',()=>{clearTimeout(timer);resolve(false);});
+  sock.on('end',()=>{clearTimeout(timer);const parts=data.split('\r\n\r\n');resolve(parts.length>=2&&parts[0].includes(`X-Report-Revision: ${revision}`)&&validCsv(report,parts.slice(1).join('\r\n\r\n')));});
+ });
+}
+function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT||'18761',10)) {
+ const server=http.createServer(async(req,res)=>{
+  const u=new URL(req.url,'http://127.0.0.1'); let loaded;
+  try { loaded=loadRelease(); } catch (_) { send(res,500,'text/plain',''); return; }
+  const {revision,report}=loaded;
+  if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
+  if(u.pathname==='/report.csv') { const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return; }
+  if(u.pathname==='/factory/smoke') {
+   const matches=queryValue(u,'sha')===revision, envMatches=queryValue(u,'environment')===ENVIRONMENT;
+   const healthy=matches&&envMatches&&await smokeCheck(Number(server.address()?.port||port),revision,report);
+   const state=healthy?'pass':matches?'fail':'pending';
+   const evidence=healthy?`GET /report.csv returned all report rows with headers and CSV escaping for ${revision} in ${ENVIRONMENT}`:'CSV endpoint did not match the report at the requested revision';
+   send(res,200,'application/json',JSON.stringify({sha:revision,environment:ENVIRONMENT,state,evidence}));return;
+  }
+  send(res,404,'text/plain','');
+ });
+ return server;
+}
+if(require.main===module) { const port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT||'18761',10); createServer(port).listen(port,'127.0.0.1'); }
+module.exports={createServer,loadRelease,validReport,download,validCsv,parseCsv};

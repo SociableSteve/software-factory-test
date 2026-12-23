@@ -11,5 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked
+      - uses: actions/setup-node@1e60f620b9541d8a7e6c53b91a101e953099b3c6
+        with:
+          node-version: 20
+      - run: npm test
