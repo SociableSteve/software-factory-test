@@ -64,9 +64,9 @@ test('smoke check is pending unless both revision and environment match',async t
  }
 });
 
-test('smoke check is pending when environment is present but empty',async t=>{
+test('smoke check is pending when env is present but empty',async t=>{
  const f=await fixture();t.after(f.done);
- const response=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=`)).body);
+ const response=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&env=`)).body);
  assert.equal(response.state,'pending');
  assert.equal(response.sha,'a'.repeat(40));
  assert.equal(response.environment,'test');
