@@ -85,3 +85,11 @@ test('dashboard renders escaped report, filters by first column, and honors CSV 
  const disabledPage=await get(disabled.port,'/dashboard');assert.doesNotMatch(disabledPage.body,/Download CSV/);
  assert.equal((await get(disabled.port,'/report')).status,200);
 });
+
+test('dashboard shows accessible no-rows status immediately for a report with columns',async t=>{
+ const f=await fixture({...sample,rows:[]});t.after(f.done);
+ const page=await get(f.port,'/dashboard');
+ assert.equal(page.status,200);
+ assert.match(page.body,/<p id="empty-state" role="status">No matching rows\.<\/p>/);
+ assert.match(page.body,/<thead><tr><th scope="col">Customer<\/th><th scope="col">Total<\/th><\/tr><\/thead><tbody><\/tbody>/);
+});
