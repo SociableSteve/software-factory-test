@@ -73,7 +73,7 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
   if(u.pathname==='/factory/smoke') {
    const matches=queryValue(u,'sha')===revision, envMatches=queryValue(u,'environment')===ENVIRONMENT;
    const healthy=matches&&envMatches&&await smokeCheck(Number(server.address()?.port||port),revision,report);
-   const state=healthy?'pass':matches?'fail':'pending';
+   const state=healthy?'pass':matches&&envMatches?'fail':'pending';
    const evidence=healthy?`GET /report.csv returned all report rows with headers and CSV escaping for ${revision} in ${ENVIRONMENT}`:'CSV endpoint did not match the report at the requested revision';
    send(res,200,'application/json',JSON.stringify({sha:revision,environment:ENVIRONMENT,state,evidence}));return;
   }

@@ -53,3 +53,13 @@ test('invalid report JSON is served as-is, while CSV export follows Rust behavio
  }
 });
 test('unknown route',async t=>{const f=await fixture();t.after(f.done);assert.equal((await get(f.port,'/nope')).status,404);});
+
+test('smoke check is pending unless both revision and environment match',async t=>{
+ const f=await fixture();t.after(f.done);
+ for(const query of [`sha=${'a'.repeat(40)}`,`sha=${'a'.repeat(40)}&environment=production`,`sha=${'b'.repeat(40)}&environment=test`]){
+  const response=JSON.parse((await get(f.port,`/factory/smoke?${query}`)).body);
+  assert.equal(response.state,'pending');
+  assert.equal(response.sha,'a'.repeat(40));
+  assert.equal(response.environment,'test');
+ }
+});
