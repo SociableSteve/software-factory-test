@@ -91,7 +91,7 @@ test('dashboard shows accessible no-rows status immediately for a report with co
  const page=await get(f.port,'/dashboard');
  assert.equal(page.status,200);
  assert.match(page.body,/<p id="empty-state" role="status">No matching rows\.<\/p>/);
- assert.match(page.body,/<thead><tr><th scope="col"><button[^>]*>Customer<\/button><\/th><th scope="col"><button[^>]*>Total<\/button><\/th><\/tr><\/thead><tbody><\/tbody>/);
+ assert.match(page.body,/<thead><tr><th scope="col" aria-sort="none"><button[^>]*>Customer<\/button><\/th><th scope="col" aria-sort="none"><button[^>]*>Total<\/button><\/th><\/tr><\/thead><tbody><\/tbody>/);
 });
 
 test('dashboard provides accessible Compact and Spacious density options with Spacious selected',async t=>{
@@ -115,4 +115,6 @@ test('dashboard renders keyboard sort controls, accessible direction, and origin
  assert.match(page.body,/aria-live="polite"/);
  assert.match(page.body,/Original order/);
  assert.match(page.body,/stableSort/);
+ assert.match(page.body,/aria-sort=\"none\"/);
+ assert.match(page.body,/headers\.forEach/);
 });
