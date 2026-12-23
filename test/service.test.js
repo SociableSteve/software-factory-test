@@ -91,7 +91,7 @@ test('dashboard shows accessible no-rows status immediately for a report with co
  const page=await get(f.port,'/dashboard');
  assert.equal(page.status,200);
  assert.match(page.body,/<p id="empty-state" role="status">No matching rows\.<\/p>/);
- assert.match(page.body,/<thead><tr><th scope="col">Customer<\/th><th scope="col">Total<\/th><\/tr><\/thead><tbody><\/tbody>/);
+ assert.match(page.body,/<thead><tr><th scope="col"><button[^>]*>Customer<\/button><\/th><th scope="col"><button[^>]*>Total<\/button><\/th><\/tr><\/thead><tbody><\/tbody>/);
 });
 
 test('dashboard provides accessible Compact and Spacious density options with Spacious selected',async t=>{
@@ -106,4 +106,13 @@ test('dashboard provides accessible Compact and Spacious density options with Sp
  const script=page.body.match(/<script>([\s\S]*?)<\/script>/)?.[1];
  assert.ok(script,'dashboard script should be present');
  assert.doesNotThrow(()=>new Function(script),'dashboard script should parse and run');
+});
+
+test('dashboard renders keyboard sort controls, accessible direction, and original-order choice',async t=>{
+ const f=await fixture();t.after(f.done);
+ const page=await get(f.port,'/dashboard');
+ assert.match(page.body,/sort-button/);
+ assert.match(page.body,/aria-live="polite"/);
+ assert.match(page.body,/Original order/);
+ assert.match(page.body,/stableSort/);
 });
