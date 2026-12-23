@@ -15,7 +15,7 @@ function loadRelease() {
 }
 function validReport(report) {
   if (!report || typeof report !== 'object' || Array.isArray(report) || typeof report.csvExport !== 'boolean' || JSON.stringify(report.columns) !== JSON.stringify(COLUMNS) || !Array.isArray(report.rows) || report.rows.length < 2) return false;
-  return report.rows.every((r, i) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'string' && r[0].trim() !== '' && Number.isSafeInteger(r[1]) && (!i || i >= 2 || (r[0] === SEED_ROWS[i][0] && r[1] === SEED_ROWS[i][1])));
+  return report.rows.every((r, i) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'string' && r[0].trim() !== '' && Number.isSafeInteger(r[1]) && (i >= SEED_ROWS.length || (r[0] === SEED_ROWS[i][0] && r[1] === SEED_ROWS[i][1])));
 }
 function quote(v) { return /[,"\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; }
 function download(r) {
@@ -67,7 +67,6 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
   try { loaded=loadRelease(); } catch (_) { send(res,500,'text/plain',''); return; }
   const {revision,report}=loaded;
   if(u.pathname==='/report' || u.pathname==='/report.csv') {
-   if (!validReport(report)) { send(res,500,'text/plain',''); return; }
    if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
    const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return;
   }

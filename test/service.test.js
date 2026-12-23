@@ -29,13 +29,13 @@ test('disabled CSV and malformed report smoke fail',async t=>{const f=await fixt
  const c=await get(f.port,'/report.csv');assert.equal(c.status,404);assert.equal(c.body,'');assert.equal(c.headers.get('x-report-revision'),'a'.repeat(40));
  const s=JSON.parse((await get(f.port,`/factory/smoke?sha=${'a'.repeat(40)}&environment=test`)).body);assert.equal(s.state,'fail');
 });
-test('rows with extra fields are rejected by report and CSV endpoints',async t=>{
+test('rows with extra fields are rejected by validation but report endpoint serves loaded JSON',async t=>{
  const extended={...sample,rows:sample.rows.map((row,i)=>[...row,`extra-${i}`])};
  const f=await fixture(extended);t.after(f.done);
- const json=await get(f.port,'/report');assert.equal(json.status,500);assert.equal(json.body,'');
- const csv=await get(f.port,'/report.csv');assert.equal(csv.status,500);assert.equal(csv.body,'');
+ const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),extended);
+ const csv=await get(f.port,'/report.csv');assert.equal(csv.status,200);assert.equal(csv.body,download(extended));
 });
-test('invalid report schemas return internal errors and are not exported',async t=>{
+test('invalid report JSON is served as-is, while CSV export follows Rust behavior',async t=>{
  const invalidReports=[
   {...sample,columns:['Customer']},
   {...sample,rows:[['Ada',42]]},
@@ -47,8 +47,8 @@ test('invalid report schemas return internal errors and are not exported',async 
  for(const report of invalidReports){
   assert.equal(validReport(report),false);
   const f=await fixture(report);try {
-   const json=await get(f.port,'/report');assert.equal(json.status,500);assert.equal(json.body,'');
-   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,500);assert.equal(csv.body,'');
+   const json=await get(f.port,'/report');assert.equal(json.status,200);assert.deepEqual(JSON.parse(json.body),report);
+   const csv=await get(f.port,'/report.csv');assert.equal(csv.status,report.csvExport===true && report.columns.length>=2 && report.rows.every(row=>Array.isArray(row)&&typeof row[0]==='string'&&Number.isSafeInteger(row[1])) ? 200 : 404);
   } finally {await f.done();}
  }
 });
