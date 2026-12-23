@@ -70,6 +70,18 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
    if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
    const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return;
   }
+  if(u.pathname==='/dashboard') {
+   const csv=download(report);
+   const escapeHtml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+   const columns=Array.isArray(report?.columns)?report.columns:[];
+   const rows=Array.isArray(report?.rows)?report.rows:[];
+   const title=typeof report?.title==='string'?report.title:'Report';
+   const header=columns.map(value=>`<th scope="col">${escapeHtml(value)}</th>`).join('');
+   const body=rows.map(row=>`<tr>${columns.map((_,i)=>`<td>${escapeHtml(Array.isArray(row)?row[i]??'':'')}</td>`).join('')}</tr>`).join('');
+   const link=csv===null?'':`<p><a href="/report.csv" download>Download CSV</a></p>`;
+   const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body><main><h1>${escapeHtml(title)}</h1><label for="report-search">Search by ${escapeHtml(columns[0]??'first column')}</label> <input id="report-search" type="search" aria-label="Search by ${escapeHtml(columns[0]??'first column')}"><p id="empty-state" role="status" hidden>No matching rows.</p><table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>${link}</main><script>const search=document.getElementById('report-search');const rows=[...document.querySelectorAll('tbody tr')];const empty=document.getElementById('empty-state');search.addEventListener('input',()=>{const query=search.value.toLocaleLowerCase();let visible=0;for(const row of rows){const match=row.cells[0]?.textContent.toLocaleLowerCase().includes(query)??false;row.hidden=!match;if(match)visible++;}empty.hidden=visible!==0;});</script></body></html>`;
+   send(res,200,'text/html; charset=utf-8',html,revision);return;
+  }
   if(u.pathname==='/factory/smoke') {
    const matches=queryValue(u,'sha')===revision, envMatches=queryValue(u,'environment')===ENVIRONMENT;
    const healthy=matches&&envMatches&&await smokeCheck(Number(server.address()?.port||port),revision,report);

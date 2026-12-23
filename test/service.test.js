@@ -71,3 +71,17 @@ test('smoke check is pending when env is present but empty',async t=>{
  assert.equal(response.sha,'a'.repeat(40));
  assert.equal(response.environment,'test');
 });
+
+test('dashboard renders escaped report, filters by first column, and honors CSV availability',async t=>{
+ const unsafe={csvExport:true,title:'<Report>',columns:['Customer','Total'],rows:[['Ada <script>alert(1)</script>',42],['Grace, Jr.',17]]};
+ const f=await fixture(unsafe);t.after(f.done);
+ const page=await get(f.port,'/dashboard');
+ assert.equal(page.status,200);assert.match(page.headers.get('content-type'),/text\/html/);
+ assert.match(page.body,/<h1>&lt;Report&gt;<\/h1>/);assert.match(page.body,/Ada &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+ assert.doesNotMatch(page.body,/<script>alert\(1\)<\/script>/);
+ assert.match(page.body,/<label for="report-search">/);assert.match(page.body,/Download CSV/);
+ assert.match(page.body,/No matching rows\./);assert.match(page.body,/row\.cells\[0\]/);
+ const disabled=await fixture({...sample,csvExport:false});t.after(disabled.done);
+ const disabledPage=await get(disabled.port,'/dashboard');assert.doesNotMatch(disabledPage.body,/Download CSV/);
+ assert.equal((await get(disabled.port,'/report')).status,200);
+});
