@@ -103,4 +103,7 @@ test('dashboard provides accessible Compact and Spacious density options with Sp
  assert.equal((page.body.match(/type="radio"/g)||[]).length,2);
  assert.match(page.body,/data-density/);
  assert.match(page.body,/search\.addEventListener\('input'/);
+ const script=page.body.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+ assert.ok(script,'dashboard script should be present');
+ assert.doesNotThrow(()=>new Function(script),'dashboard script should parse and run');
 });
