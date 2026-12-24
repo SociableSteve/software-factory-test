@@ -72,6 +72,17 @@ test('smoke check is pending when env is present but empty',async t=>{
  assert.equal(response.environment,'test');
 });
 
+test('dashboard always links to the JSON report independently of CSV eligibility',async t=>{
+ const enabled=await fixture(sample);t.after(enabled.done);
+ const page=await get(enabled.port,'/dashboard');
+ assert.match(page.body,/<a href="\/report">View report JSON<\/a>/);
+ assert.match(page.body,/Download CSV/);
+ const disabled=await fixture({...sample,csvExport:false});t.after(disabled.done);
+ const disabledPage=await get(disabled.port,'/dashboard');
+ assert.match(disabledPage.body,/<a href="\/report">View report JSON<\/a>/);
+ assert.doesNotMatch(disabledPage.body,/Download CSV/);
+});
+
 test('dashboard renders escaped report, filters by first column, and honors CSV availability',async t=>{
  const unsafe={csvExport:true,title:'<Report>',columns:['Customer','Total'],rows:[['Ada <script>alert(1)</script>',42],['Grace, Jr.',17]]};
  const f=await fixture(unsafe);t.after(f.done);
