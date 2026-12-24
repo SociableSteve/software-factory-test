@@ -5,3 +5,5 @@
 The service binds to `127.0.0.1`. `FACTORY_TEST_REPORT_DIR` selects the report directory (default `.`); when it contains a `current` symlink, that release's `report.json` is used and its directory name is the revision. `FACTORY_TEST_REPORT_PORT` selects the listening port (default `18761`).
 
 Run with `npm start` and run automated tests with `npm test` (Node.js 18 or newer; no dependencies required).
+
+Recent smoke-check outcomes are available as JSON at `/factory/smoke/recent`. The service retains up to 20 results in `smoke-results.json` within `FACTORY_TEST_REPORT_DIR`; each existing `/factory/smoke` request records its status, checked revision, timestamp, and evidence. Missing/unreadable history is returned as an empty results list.

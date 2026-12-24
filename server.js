@@ -6,6 +6,14 @@ const net = require('node:net');
 const COLUMNS = ['Customer', 'Total'];
 const SEED_ROWS = [['Ada', 42], ['Grace, Jr.', 17]];
 const ENVIRONMENT = 'test';
+const MAX_SMOKE_RESULTS = 20;
+function loadSmokeResults() {
+ const file=path.join(directory(),'smoke-results.json');
+ try {
+  const results=JSON.parse(fs.readFileSync(file,'utf8'));
+  return Array.isArray(results)?results.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.sha==='string'&&typeof x.state==='string').slice(0,MAX_SMOKE_RESULTS):[];
+ } catch (_) { return []; }
+}
 function directory() { return process.env.FACTORY_TEST_REPORT_DIR || '.'; }
 function loadRelease() {
   const dir = directory(), pointer = path.join(dir, 'current');
@@ -66,6 +74,9 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
   const u=new URL(req.url,'http://127.0.0.1'); let loaded;
   try { loaded=loadRelease(); } catch (_) { send(res,500,'text/plain',''); return; }
   const {revision,report}=loaded;
+  if(u.pathname==='/factory/smoke/recent') {
+   send(res,200,'application/json',JSON.stringify({results:loadSmokeResults()}));return;
+  }
   if(u.pathname==='/report' || u.pathname==='/report.csv') {
    if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
    const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return;
@@ -75,7 +86,13 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
    const healthy=matches&&envMatches&&await smokeCheck(Number(server.address()?.port||port),revision,report);
    const state=healthy?'pass':matches&&envMatches?'fail':'pending';
    const evidence=healthy?`GET /report.csv returned all report rows with headers and CSV escaping for ${revision} in ${ENVIRONMENT}`:'CSV endpoint did not match the report at the requested revision';
-   send(res,200,'application/json',JSON.stringify({sha:revision,environment:ENVIRONMENT,state,evidence}));return;
+   const result={sha:revision,environment:ENVIRONMENT,state,evidence,timestamp:new Date().toISOString()};
+   try {
+    const file=path.join(directory(),'smoke-results.json');let results=[];
+    try { results=JSON.parse(fs.readFileSync(file,'utf8'));if(!Array.isArray(results))results=[]; } catch (_) {}
+    results.unshift(result);fs.writeFileSync(file,JSON.stringify(results.slice(0,MAX_SMOKE_RESULTS)));
+   } catch (_) {}
+   send(res,200,'application/json',JSON.stringify(result));return;
   }
   send(res,404,'text/plain','');
  });
