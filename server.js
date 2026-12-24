@@ -6,6 +6,14 @@ const net = require('node:net');
 const COLUMNS = ['Customer', 'Total'];
 const SEED_ROWS = [['Ada', 42], ['Grace, Jr.', 17]];
 const ENVIRONMENT = 'test';
+const MAX_SMOKE_RESULTS = 20;
+function loadSmokeResults() {
+ const file=path.join(directory(),'smoke-results.json');
+ try {
+  const results=JSON.parse(fs.readFileSync(file,'utf8'));
+  return Array.isArray(results)?results.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.sha==='string'&&typeof x.state==='string').slice(0,MAX_SMOKE_RESULTS):[];
+ } catch (_) { return []; }
+}
 function directory() { return process.env.FACTORY_TEST_REPORT_DIR || '.'; }
 function loadRelease() {
   const dir = directory(), pointer = path.join(dir, 'current');
@@ -51,6 +59,18 @@ function send(res,status,type,body,revision) {
   if(revision!==undefined)headers['X-Report-Revision']=revision;
   res.writeHead(status,headers);res.end(body);
 }
+function escapeHtml(value) { return String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;'); }
+function displayTime(value) { if(typeof value!=='string') return 'Time unavailable'; const date=new Date(value); return Number.isNaN(date.getTime())?'Time unavailable':`${date.toISOString().slice(0,19).replace('T',' ')} UTC`; }
+function recentHtml() {
+ const results=loadSmokeResults();
+ const stateLabel={pass:'Passed',fail:'Failed',pending:'Pending'};
+ const list=results.length?results.map(result=>{
+  const state=stateLabel[result.state]||`Other (${escapeHtml(result.state)})`;
+  const reason=result.state==='fail'?`<p class="reason">${escapeHtml(typeof result.evidence==='string'&&result.evidence?result.evidence:'Failure reason unavailable')}</p>`:'';
+  return `<li><h2>${state}</h2><p>Revision: <code>${escapeHtml(result.sha)}</code></p><p>Checked: <time>${escapeHtml(displayTime(result.timestamp))}</time></p>${reason}</li>`;
+ }).join(''):'<li>No recent smoke checks</li>';
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recent smoke checks</title><style>body{font:1rem system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;color:#17202a}li{border:1px solid #bbb;border-radius:.4rem;margin:1rem 0;padding:1rem}h2{margin-top:0}.reason{overflow-wrap:anywhere}</style></head><body><main><h1>Recent smoke checks</h1><ol>${list}</ol>${results.length?'':'<p>No recent smoke checks</p>'}</main></body></html>`;
+}
 function queryValue(url,key) { return url.search.slice(1).split('&').map(p=>p.split('=')).find(p=>p[0]===key)?.[1]?.replaceAll('+',' '); }
 function smokeCheck(port, revision, report) {
  return new Promise(resolve=>{
@@ -66,6 +86,11 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
   const u=new URL(req.url,'http://127.0.0.1'); let loaded;
   try { loaded=loadRelease(); } catch (_) { send(res,500,'text/plain',''); return; }
   const {revision,report}=loaded;
+  if(u.pathname==='/factory/smoke/recent') {
+   if(u.searchParams.get('format')==='json' || req.headers.accept?.includes('application/json')) send(res,200,'application/json',JSON.stringify({results:loadSmokeResults()}));
+   else send(res,200,'text/html; charset=utf-8',recentHtml());
+   return;
+  }
   if(u.pathname==='/report' || u.pathname==='/report.csv') {
    if(u.pathname==='/report') { send(res,200,'application/json',JSON.stringify(report)); return; }
    const csv=download(report); send(res,csv===null?404:200,'text/csv',csv||'',revision);return;
@@ -75,7 +100,15 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
    const healthy=matches&&envMatches&&await smokeCheck(Number(server.address()?.port||port),revision,report);
    const state=healthy?'pass':matches&&envMatches?'fail':'pending';
    const evidence=healthy?`GET /report.csv returned all report rows with headers and CSV escaping for ${revision} in ${ENVIRONMENT}`:'CSV endpoint did not match the report at the requested revision';
-   send(res,200,'application/json',JSON.stringify({sha:revision,environment:ENVIRONMENT,state,evidence}));return;
+   const result={sha:revision,environment:ENVIRONMENT,state,evidence,timestamp:new Date().toISOString()};
+   if (matches && envMatches) {
+    try {
+    const file=path.join(directory(),'smoke-results.json');let results=[];
+    try { results=JSON.parse(fs.readFileSync(file,'utf8'));if(!Array.isArray(results))results=[]; } catch (_) {}
+    results.unshift(result);fs.writeFileSync(file,JSON.stringify(results.slice(0,MAX_SMOKE_RESULTS)));
+    } catch (_) {}
+   }
+   send(res,200,'application/json',JSON.stringify(result));return;
   }
   send(res,404,'text/plain','');
  });
