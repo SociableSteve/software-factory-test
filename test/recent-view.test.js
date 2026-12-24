@@ -16,4 +16,10 @@ test('recent smoke page renders states, revision, time and available failure rea
  assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);
  const html=await response.text();
  for(const text of ['Failed','Passed','Pending',revision,'2026-12-22 12:34:56 UTC','CSV endpoint did not match the report','Failure reason unavailable']) assert.ok(html.includes(text),`expected HTML to include ${text}`);
+ assert.match(html, /<html lang="en">/);
+ assert.match(html, /<meta charset="utf-8">/);
+ assert.match(html, /<p class="reason">CSV endpoint did not match the report<\/p>/);
+ assert.equal((html.match(/class=\\"reason\\"/g)||[]).length,0);
+ assert.equal((html.match(/<p class="reason">/g)||[]).length,2);
+ assert.match(html, /<p class="reason">Failure reason unavailable<\/p>/);
 });
