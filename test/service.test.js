@@ -119,3 +119,11 @@ test('dashboard renders keyboard sort controls, accessible direction, and origin
  assert.match(page.body,/removeAttribute/);
  assert.match(page.body,/headers\.forEach/);
 });
+
+test('dashboard table has a concise native caption and column-scoped headers',async t=>{
+ const f=await fixture();t.after(f.done);
+ const page=await get(f.port,'/dashboard');
+ assert.match(page.body,/<table><caption>Customer report<\/caption><thead><tr><th scope="col">/);
+ assert.equal((page.body.match(/<th scope="col">/g)||[]).length,sample.columns.length);
+ assert.equal((page.body.match(/<th\b/g)||[]).length,sample.columns.length);
+});
