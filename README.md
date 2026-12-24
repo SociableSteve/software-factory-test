@@ -6,4 +6,4 @@ The service binds to `127.0.0.1`. `FACTORY_TEST_REPORT_DIR` selects the report d
 
 Run with `npm start` and run automated tests with `npm test` (Node.js 18 or newer; no dependencies required).
 
-Recent smoke-check outcomes are available as JSON at `/factory/smoke/recent`. The service retains up to 20 results in `smoke-results.json` within `FACTORY_TEST_REPORT_DIR`; each existing `/factory/smoke` request records its status, checked revision, timestamp, and evidence. Missing/unreadable history is returned as an empty results list.
+View recent smoke-check outcomes at `/factory/smoke/recent`; the bounded list shows status, revision, check time, and available failure evidence. JSON remains available at `/factory/smoke/recent?format=json` (or with an `Accept: application/json` header). The service retains up to 20 results in `smoke-results.json` within `FACTORY_TEST_REPORT_DIR`; each existing `/factory/smoke` request records its status, checked revision, timestamp, and evidence. Missing/unreadable history is returned as an empty results list.
