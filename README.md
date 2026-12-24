@@ -15,3 +15,17 @@ npm test -- --test-name-pattern="dashboard renders escaped report, filters by fi
 ```
 
 This runs the matching test in `test/service.test.js`; `npm test` without the pattern runs the full test suite.
+
+Verify the service endpoints (default port `18761`):
+
+```sh
+curl http://127.0.0.1:18761/report
+```
+
+Expect HTTP 200 with a JSON report containing `csvExport`, `columns`, and `rows` (the default report includes `Customer` and `Total` columns).
+
+```sh
+curl http://127.0.0.1:18761/factory/smoke
+```
+
+Expect HTTP 200 with a JSON smoke-check result containing `sha`, `environment`, `state`, and `evidence`.
