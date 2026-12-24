@@ -61,15 +61,18 @@ function send(res,status,type,body,revision) {
 }
 function escapeHtml(value) { return String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;'); }
 function displayTime(value) { if(typeof value!=='string') return 'Time unavailable'; const date=new Date(value); return Number.isNaN(date.getTime())?'Time unavailable':`${date.toISOString().slice(0,19).replace('T',' ')} UTC`; }
-function recentHtml() {
- const results=loadSmokeResults();
+function recentHtml(revisionFilter) {
+ const allResults=loadSmokeResults();
+ const results=revisionFilter===undefined?allResults:allResults.filter(result=>result.sha===revisionFilter);
  const stateLabel={pass:'Passed',fail:'Failed',pending:'Pending'};
  const list=results.length?results.map(result=>{
-  const state=stateLabel[result.state]||`Other (${escapeHtml(result.state)})`;
-  const reason=result.state==='fail'?`<p class="reason">${escapeHtml(typeof result.evidence==='string'&&result.evidence?result.evidence:'Failure reason unavailable')}</p>`:'';
-  return `<li><h2>${state}</h2><p>Revision: <code>${escapeHtml(result.sha)}</code></p><p>Checked: <time>${escapeHtml(displayTime(result.timestamp))}</time></p>${reason}</li>`;
+  const validState=typeof result.state==='string'&&Object.hasOwn(stateLabel,result.state);
+  const state=validState?stateLabel[result.state]:typeof result.state==='string'?`Outcome unavailable (unrecognized value: ${escapeHtml(result.state)})`:'Outcome unavailable';
+  const evidence=typeof result.evidence==='string'&&result.evidence.trim()?escapeHtml(result.evidence):result.evidence===undefined||result.evidence===null?'Evidence unavailable':'Evidence unavailable (invalid data)';
+  return `<li><h2>${state}</h2><p>Revision: <code>${escapeHtml(result.sha)}</code></p><p>Checked: <time>${escapeHtml(displayTime(result.timestamp))}</time></p><p class="evidence">${evidence}</p></li>`;
  }).join(''):'<li>No recent smoke checks</li>';
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recent smoke checks</title><style>body{font:1rem system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;color:#17202a}li{border:1px solid #bbb;border-radius:.4rem;margin:1rem 0;padding:1rem}h2{margin-top:0}.reason{overflow-wrap:anywhere}</style></head><body><main><h1>Recent smoke checks</h1><ol>${list}</ol>${results.length?'':'<p>No recent smoke checks</p>'}</main></body></html>`;
+ const selected=revisionFilter===undefined?'':`<input type="hidden" name="sha" value="${escapeHtml(revisionFilter)}">`;
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recent smoke checks</title><style>body{font:1rem system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;color:#17202a}li{border:1px solid #bbb;border-radius:.4rem;margin:1rem 0;padding:1rem}h2{margin-top:0}.evidence{overflow-wrap:anywhere}</style></head><body><main><h1>Recent smoke checks</h1><form method="get"><label for="revision">Filter by revision</label> <input id="revision" name="sha" value="${revisionFilter===undefined?'':escapeHtml(revisionFilter)}"><button type="submit">Filter</button>${selected?' <a href="/factory/smoke/recent">Clear filter</a>':''}</form><ol>${list}</ol></main></body></html>`;
 }
 function queryValue(url,key) { return url.search.slice(1).split('&').map(p=>p.split('=')).find(p=>p[0]===key)?.[1]?.replaceAll('+',' '); }
 function smokeCheck(port, revision, report) {
@@ -88,7 +91,7 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
   const {revision,report}=loaded;
   if(u.pathname==='/factory/smoke/recent') {
    if(u.searchParams.get('format')==='json' || req.headers.accept?.includes('application/json')) send(res,200,'application/json',JSON.stringify({results:loadSmokeResults()}));
-   else send(res,200,'text/html; charset=utf-8',recentHtml());
+   else send(res,200,'text/html; charset=utf-8',recentHtml(u.searchParams.has('sha')?u.searchParams.get('sha'):undefined));
    return;
   }
   if(u.pathname==='/report' || u.pathname==='/report.csv') {
