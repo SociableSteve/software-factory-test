@@ -5,3 +5,5 @@
 The service binds to `127.0.0.1`. `FACTORY_TEST_REPORT_DIR` selects the report directory (default `.`); when it contains a `current` symlink, that release's `report.json` is used and its directory name is the revision. `FACTORY_TEST_REPORT_PORT` selects the listening port (default `18761`).
 
 Run with `npm start` and run automated tests with `npm test` (Node.js 18 or newer; no dependencies required).
+
+On the dashboard, choose **Sort order** to sort by a report column; choosing a column starts in ascending order. You can also activate a column's header button: the first activation sorts ascending and repeated activation toggles ascending/descending. Sorting is stable, so equal values retain their original report order. Choose **Original order** in the selector to restore the report's original row order. Filtering applies to the currently sorted rows without changing their sort order; clearing the search reveals the sorted rows again. The **Row density** controls only change the table cell padding (compact or spacious), and do not affect sorting or filtering.
