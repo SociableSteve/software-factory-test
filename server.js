@@ -101,11 +101,13 @@ function createServer(port=Number.parseInt(process.env.FACTORY_TEST_REPORT_PORT|
    const state=healthy?'pass':matches&&envMatches?'fail':'pending';
    const evidence=healthy?`GET /report.csv returned all report rows with headers and CSV escaping for ${revision} in ${ENVIRONMENT}`:'CSV endpoint did not match the report at the requested revision';
    const result={sha:revision,environment:ENVIRONMENT,state,evidence,timestamp:new Date().toISOString()};
-   try {
+   if (matches && envMatches) {
+    try {
     const file=path.join(directory(),'smoke-results.json');let results=[];
     try { results=JSON.parse(fs.readFileSync(file,'utf8'));if(!Array.isArray(results))results=[]; } catch (_) {}
     results.unshift(result);fs.writeFileSync(file,JSON.stringify(results.slice(0,MAX_SMOKE_RESULTS)));
-   } catch (_) {}
+    } catch (_) {}
+   }
    send(res,200,'application/json',JSON.stringify(result));return;
   }
   send(res,404,'text/plain','');

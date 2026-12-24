@@ -12,3 +12,16 @@ test('recent smoke outcomes retain check states, revisions, times and reasons in
 });
 test('recent smoke outcomes are empty when no retained history exists',async t=>{const f=await fixture();t.after(async()=>{await new Promise(r=>f.server.close(r));fs.rmSync(f.dir,{recursive:true,force:true});f.restore();});const response=await fetch(`http://127.0.0.1:${f.port}/factory/smoke/recent?format=json`);assert.equal(response.status,200);assert.deepEqual(await response.json(),{results:[]});});
 test('recent smoke outcomes cap malformed-or-excess history and preserve absent optional details',async t=>{const f=await fixture();t.after(async()=>{await new Promise(r=>f.server.close(r));fs.rmSync(f.dir,{recursive:true,force:true});f.restore();});const entries=Array.from({length:25},(_,i)=>({sha:String(i),state:i===0?'fail':'pass'}));fs.writeFileSync(path.join(f.dir,'smoke-results.json'),JSON.stringify(entries));const body=await fetch(`http://127.0.0.1:${f.port}/factory/smoke/recent?format=json`).then(r=>r.json());assert.equal(body.results.length,20);assert.deepEqual(body.results[0],entries[0]);assert.equal(body.results[0].evidence,undefined);});
+
+test('pending smoke requests for mismatched revision or environment do not create history', async t => {
+ const f=await fixture();
+ t.after(async()=>{await new Promise(r=>f.server.close(r));fs.rmSync(f.dir,{recursive:true,force:true});f.restore();});
+ const prior=[{sha:'older',state:'pass'}];
+ fs.writeFileSync(path.join(f.dir,'smoke-results.json'),JSON.stringify(prior));
+ for (const query of [`sha=${'b'.repeat(40)}&environment=test`,`sha=${'a'.repeat(40)}&environment=production`]) {
+  const response=await fetch(`http://127.0.0.1:${f.port}/factory/smoke?${query}`);
+  const result=await response.json();
+  assert.equal(result.state,'pending');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.dir,'smoke-results.json'),'utf8')),prior);
+ }
+});
